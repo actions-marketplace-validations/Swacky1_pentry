@@ -1,8 +1,8 @@
 # Writing custom checks
 
 A check is the unit of security testing in Pentry. Built-in checks are plain
-objects implementing the `Check` interface — yours look exactly the same and run
-right alongside them.
+objects implementing the `Check` interface. Custom checks have the same shape and
+run alongside them.
 
 ## The `Check` interface
 
@@ -34,7 +34,7 @@ export const noCacheControl: Check = {
   async run(ctx) {
     const findings = [];
     for (const route of ctx.routes) {
-      const res = await ctx.http.get(route.path);
+      const res = await ctx.observe(route);
       const isJson = (res.headers['content-type'] ?? '').includes('json');
       if (isJson && !res.headers['cache-control']) {
         findings.push(
@@ -47,6 +47,7 @@ export const noCacheControl: Check = {
             references: ['https://developer.mozilla.org/docs/Web/HTTP/Headers/Cache-Control'],
             target: res.evidence.request.url,
             evidence: res.evidence,
+            proof: 'No Cache-Control header',
           }),
         );
       }
@@ -77,26 +78,34 @@ await scan({ target: '…' }, { checks: [noCacheControl], replaceChecks: true })
 
 Your `run` receives everything it needs:
 
-| Field            | Purpose                                                             |
-| ---------------- | ------------------------------------------------------------------- |
-| `http`           | HTTP client (`get`, `request`, `resolve`) that captures evidence    |
-| `config`         | The resolved configuration                                          |
-| `baseUrl`        | Parsed base URL (`URL` object)                                      |
-| `routes`         | Normalized routes to test                                           |
-| `log`            | Logger (`info` / `warn` / `debug`)                                  |
-| `finding(input)` | Builds a `Finding`, filling in `checkId` and a stable `fingerprint` |
+| Field            | Purpose                                                                                            |
+| ---------------- | -------------------------------------------------------------------------------------------------- |
+| `http`           | HTTP client (`get`, `request`, `resolve`). Supports `includeAuth` and `identity`; redacts secrets. |
+| `config`         | The resolved configuration                                                                         |
+| `baseUrl`        | Parsed runtime base URL (`URL` object)                                                             |
+| `routes`         | Normalized routes to test (including crawled routes when `crawl` is enabled)                       |
+| `observe(route)` | The route's normal response, fetched once per route/identity with default route auth and shared.   |
+| `log`            | Logger (`info` / `warn` / `debug`)                                                                 |
+| `finding(input)` | Builds a `Finding`, filling in `checkId` and a stable `fingerprint`                                |
+
+`ctx.http.request()` enforces a shared concurrency semaphore capped at
+`config.concurrency`, redacts sensitive request headers (`authorization`,
+`cookie`, `proxy-authorization`, `x-api-key`) and `Set-Cookie` response values
+in `evidence`, and attaches credentials only when `includeAuth: true` or
+`identity` is passed. `ctx.observe(route)` attaches the route's first
+non-anonymous `allow` identity (or `config.auth`, else anonymous).
 
 ## Guidelines for good checks
 
-These are the rules the built-in checks follow — they're what keep Pentry
-trustworthy:
+The built-in checks follow these rules:
 
 1. **Always attach evidence.** Every finding should carry the request/response
    that proves it (`evidence: res.evidence`). A finding a human can't verify is
-   noise.
-2. **Prefer precision over coverage.** A check that occasionally cries wolf gets
-   the whole tool removed from CI. When unsure, raise a lower severity or don't
-   report.
+   noise. Set `proof` to the text in the body, or the header name, that shows the
+   problem; Pentry puts the surrounding text in the report next to a `curl`
+   command for the request. Text that isn't in the response is shown as written.
+2. **Prefer precision over coverage.** False positives lead teams to ignore or
+   remove the tool. When unsure, use a lower severity or don't report.
 3. **Stay non-destructive.** Active checks may send crafted requests, but must
    never delete data, exhaust resources, or change state. No brute-forcing.
 4. **Make `key` unique.** Pass a `key` to `ctx.finding` that distinguishes
@@ -106,8 +115,6 @@ trustworthy:
 
 ## Publishing a check pack
 
-Custom checks are just objects, so you can publish a package that exports an
-array of them and let others import and pass them to `scan`. If you build
-something broadly useful, consider contributing it back — see the
-[check-authoring guide](./internal/check-authoring.md) for the internal
-conventions built-in checks follow.
+Custom checks are plain objects, so you can publish a package that exports an
+array of them for others to pass to `scan`. To get a check into Pentry
+itself, see [CONTRIBUTING.md](../CONTRIBUTING.md#adding-a-built-in-check).

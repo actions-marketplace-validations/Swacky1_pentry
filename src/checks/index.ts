@@ -12,11 +12,21 @@ import { reflectedInputCheck } from './reflected-input.js';
 import { securityHeadersCheck } from './security-headers.js';
 import { subresourceIntegrityCheck } from './subresource-integrity.js';
 import { transportSecurityCheck } from './transport-security.js';
+import { csrfCheck } from './csrf.js';
+import { hostHeaderCheck } from './host-header.js';
+import { jsonpCheck } from './jsonp.js';
+import { jwtCheck } from './jwt.js';
+import { nosqlInjectionCheck } from './nosql-injection.js';
+import { openRedirectCheck } from './open-redirect.js';
+import { secretsCheck } from './secrets.js';
+import { sourceMapsCheck } from './source-maps.js';
+import { sqlInjectionCheck } from './sql-injection.js';
+import { templateInjectionCheck } from './template-injection.js';
+import { massAssignmentCheck } from './mass-assignment.js';
+import { graphqlInjectionCheck } from './graphql-injection.js';
+import { userEnumerationCheck } from './user-enumeration.js';
+import { sessionCheck } from './session.js';
 
-/**
- * Built-in checks, in a sensible default run order (passive/low-risk first).
- * Add new checks here to ship them with Pentry.
- */
 export const builtInChecks: Check[] = [
   securityHeadersCheck,
   cookiesCheck,
@@ -27,10 +37,24 @@ export const builtInChecks: Check[] = [
   transportSecurityCheck,
   httpMethodsCheck,
   accessControlCheck,
+  massAssignmentCheck,
   reflectedInputCheck,
+  templateInjectionCheck,
+  sqlInjectionCheck,
+  nosqlInjectionCheck,
+  graphqlInjectionCheck,
+  openRedirectCheck,
+  hostHeaderCheck,
+  jsonpCheck,
+  csrfCheck,
+  jwtCheck,
   errorDisclosureCheck,
   exposedResourcesCheck,
+  secretsCheck,
+  sourceMapsCheck,
   graphqlIntrospectionCheck,
+  userEnumerationCheck,
+  sessionCheck,
 ];
 
 export {
@@ -47,9 +71,22 @@ export {
   securityHeadersCheck,
   subresourceIntegrityCheck,
   transportSecurityCheck,
+  csrfCheck,
+  hostHeaderCheck,
+  jsonpCheck,
+  jwtCheck,
+  nosqlInjectionCheck,
+  openRedirectCheck,
+  secretsCheck,
+  sourceMapsCheck,
+  sqlInjectionCheck,
+  templateInjectionCheck,
+  massAssignmentCheck,
+  graphqlInjectionCheck,
+  userEnumerationCheck,
+  sessionCheck,
 };
 
-/** Look up a built-in check by ID. */
 export function getCheck(id: string): Check | undefined {
   return builtInChecks.find((check) => check.id === id);
 }

@@ -39,7 +39,7 @@ describe('OpenAPI route discovery', () => {
 });
 
 describe('Express route discovery', () => {
-  // A synthetic Express router stack (avoids depending on express itself).
+  // Fake router stack so the tests don't need express installed.
   const app = {
     _router: {
       stack: [
@@ -68,12 +68,51 @@ describe('Express route discovery', () => {
   it('throws a clear error on a non-Express object', () => {
     expect(() => discoverExpressRoutes({} as never)).toThrow(/router stack/i);
   });
+
+  it('auto-detects callable Express 5 apps with rawPath mounted routers and Hono apps with router', () => {
+    const express5App = Object.assign(() => {}, {
+      router: {
+        stack: [
+          { route: { path: '/', methods: { get: true } } },
+          {
+            name: 'router',
+            rawPath: '/api',
+            slash: false,
+            handle: {
+              stack: [
+                {
+                  name: 'router',
+                  rawPath: '/v1/',
+                  slash: false,
+                  handle: { stack: [{ route: { path: '/users/:id', methods: { get: true } } }] },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    expect(discoverRoutes(express5App, { pathParams: { id: '42' } })).toEqual([
+      { path: '/', method: 'GET' },
+      { path: '/api/v1/users/42', method: 'GET' },
+    ]);
+
+    const honoWithRouter = {
+      router: { name: 'SmartRouter' },
+      routes: [
+        { method: 'ALL', path: '/*' },
+        { method: 'GET', path: '/api/users/:id' },
+      ],
+    };
+    expect(discoverRoutes(honoWithRouter, { pathParams: { id: '42' } })).toEqual([
+      { path: '/api/users/42', method: 'GET' },
+    ]);
+  });
 });
 
 describe('discovered routes feed scan()', () => {
   it('scans every discovered route', async () => {
     fixture = await startFixture((req, res) => {
-      // Reflect q unencoded on any path → reflected-input fires per route.
       const u = new URL(req.url ?? '/', 'http://localhost');
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end(`<html>${u.searchParams.get('q') ?? ''}</html>`);
@@ -92,6 +131,20 @@ describe('discovered routes feed scan()', () => {
   });
 });
 
+describe('discoverOpenApiRoutes path templates', () => {
+  it('fills {param} and :param segments but keeps colons inside a segment', () => {
+    const routes = discoverOpenApiRoutes({
+      openapi: '3.0.0',
+      paths: {
+        '/users/{id}': { get: {} },
+        '/orgs/:org/repos': { get: {} },
+        '/v1/items:batchGet': { post: {} },
+      },
+    });
+    expect(routes.map((r) => r.path)).toEqual(['/users/1', '/orgs/1/repos', '/v1/items:batchGet']);
+  });
+});
+
 describe('concurrency', () => {
   it('produces the same findings regardless of concurrency', async () => {
     fixture = await startFixture((_req, res) => {
@@ -101,7 +154,6 @@ describe('concurrency', () => {
     const seq = await scan({ target: fixture.url, concurrency: 1 }, { logger: silentLogger });
     const par = await scan({ target: fixture.url, concurrency: 8 }, { logger: silentLogger });
     expect(par.findings.length).toBe(seq.findings.length);
-    // Deterministic order despite parallelism.
     expect(par.findings.map((f) => f.fingerprint)).toEqual(seq.findings.map((f) => f.fingerprint));
   });
 });

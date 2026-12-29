@@ -1,79 +1,78 @@
-import type { ScanReport } from '../report.js';
-import type { Finding, Severity, SeveritySummary } from '../types.js';
-import { SEVERITY_ORDER } from '../types.js';
+import type { FormatOptions, ScanReport } from '../report.js';
+import { SEVERITIES, type SeveritySummary } from '../types.js';
+import { entriesOf, type Entry, headline, notices, progress, totals } from './review.js';
 
-const SEVERITY_EMOJI: Record<Severity, string> = {
-  critical: '🟥',
-  high: '🟥',
-  medium: '🟧',
-  low: '🟦',
-  info: '⬜',
-};
+// PRs can be public. Omit targets, request evidence, raw exceptions and fingerprints.
+// Quote dynamic text as literals, including markup that could close a details section.
+function literal(text: string): string {
+  return text
+    .replace(/\p{Cc}/gu, ' ')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/[\\`*_[\]#|@~]/g, (char) => `&#${char.charCodeAt(0)};`);
+}
 
-/**
- * Markdown report, suitable for pasting into a PR comment or a job summary
- * (e.g. `$GITHUB_STEP_SUMMARY`). Groups findings by severity and folds details
- * into `<details>` blocks so long reports stay scannable.
- */
-export function markdownReporter(report: ScanReport, summary: SeveritySummary): string {
-  const lines: string[] = [];
-  lines.push(`## Pentry security report`);
-  lines.push('');
-  lines.push(`**Target:** \`${report.config.target}\``);
-  lines.push('');
+// The fence has to be longer than any run of backticks inside the command.
+function fenced(command: string): string {
+  const longest = Math.max(2, ...[...command.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = '`'.repeat(longest + 1);
+  return `\n\n${fence}bash\n${command.replace(/[\r\n]+/g, ' ')}\n${fence}`;
+}
 
-  if (report.findings.length === 0) {
-    lines.push('✅ **No issues found.**');
-    lines.push('');
-    return lines.join('\n');
-  }
-
-  lines.push('| Severity | Count |');
-  lines.push('| --- | --- |');
-  for (const sev of ['critical', 'high', 'medium', 'low', 'info'] as Severity[]) {
-    if (summary[sev]) lines.push(`| ${SEVERITY_EMOJI[sev]} ${sev} | ${summary[sev]} |`);
-  }
-  lines.push('');
-
-  const status = report.ok
-    ? `✅ No new findings at or above \`${report.config.failOn}\`.`
-    : `❌ **${report.blockingCount()} new finding(s) at or above \`${report.config.failOn}\` — failing.**`;
-  lines.push(status);
-  lines.push('');
-
-  const sorted = [...report.findings].sort(
-    (a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity],
-  );
-
-  for (const f of sorted) {
-    const baselined = report.isBaselined(f) ? ' _(baselined)_' : '';
-    lines.push(`<details>`);
-    lines.push(
-      `<summary>${SEVERITY_EMOJI[f.severity]} <strong>${escape(f.title)}</strong>${baselined} — <code>${f.checkId}</code></summary>`,
+export function markdownReporter(
+  report: ScanReport,
+  summary: SeveritySummary,
+  options: FormatOptions = {},
+): string {
+  const detail = ({ finding: f, others }: Entry): string => {
+    const rule = report.acceptedBy(f);
+    return (
+      `**${f.severity.toUpperCase()}** · ${literal(f.title)} · <code>${literal(f.checkId)}</code>` +
+      `\n\n**Fix:** ${literal(f.remediation)}` +
+      (rule ? `\n\n**Accepted until ${rule.until}:** ${literal(rule.reason)}` : '') +
+      (options.proof && f.reproduce ? fenced(f.reproduce) : '') +
+      (others.length
+        ? `\n\nThe same on ${others.length} more:\n\n${others.map((o) => `- ${literal(o.title)}`).join('\n')}`
+        : '')
     );
-    lines.push('');
-    lines.push(`**Target:** \`${f.target}\``);
-    lines.push('');
-    lines.push(escape(f.description));
-    lines.push('');
-    lines.push(`**Fix:** ${escape(f.remediation)}`);
-    if (f.evidence) lines.push(evidenceBlock(f));
-    if (f.references[0]) lines.push(`\n${f.references.map((r) => `- ${r}`).join('\n')}`);
-    lines.push('');
-    lines.push(`</details>`);
-    lines.push('');
+  };
+  const review = report.review();
+  const lines = [
+    '## Pentry security report',
+    '',
+    `**${headline(review)}** · ${progress(review)}`,
+    '',
+    totals(review),
+    '',
+  ];
+  for (const message of notices(review)) lines.push(`> ${literal(message)}`, '');
+  if (!report.findings.length) return lines.join('\n');
+
+  const sorted = report.orderedFindings();
+  const blocking = entriesOf(report, sorted.slice(0, review.blocking));
+  for (const entry of blocking.slice(0, 3)) lines.push(detail(entry), '');
+
+  function fold(label: string, entries: Entry[]) {
+    if (!entries.length) return;
+    const count = entries.reduce((n, { others }) => n + 1 + others.length, 0);
+    lines.push(`<details><summary>${label} (${count})</summary>`, '');
+    for (const entry of entries) lines.push(detail(entry), '');
+    lines.push('</details>', '');
   }
-
-  return lines.join('\n');
-}
-
-function evidenceBlock(f: Finding): string {
-  const ev = f.evidence!;
-  return (
-    `\n\`\`\`http\n${ev.request.method} ${ev.request.url}\n` + `→ ${ev.response.status}\n\`\`\``
+  fold('Additional blockers', blocking.slice(3));
+  const advisory = sorted.slice(review.blocking, review.blocking + review.advisory);
+  fold('Below threshold', entriesOf(report, advisory));
+  fold('Previously accepted', entriesOf(report, sorted.slice(review.blocking + review.advisory)));
+  lines.push(
+    '<details><summary>All findings by severity</summary>',
+    '',
+    '| Severity | Count |',
+    '| --- | ---: |',
   );
-}
-
-function escape(text: string): string {
-  return text.replace(/([<>])/g, '\\$1');
+  for (const severity of [...SEVERITIES].reverse()) {
+    if (summary[severity]) lines.push(`| ${severity} | ${summary[severity]} |`);
+  }
+  lines.push('', '</details>', '');
+  return lines.join('\n');
 }

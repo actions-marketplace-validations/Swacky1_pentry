@@ -12,7 +12,6 @@ afterEach(async () => {
   fixture = undefined;
 });
 
-/** A server that triggers several security-header findings. */
 async function bareServer() {
   fixture = await startFixture((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/plain' });
@@ -102,7 +101,7 @@ describe('baseline', () => {
 });
 
 describe('matchers', () => {
-  it('toBeSecure passes on a clean report and fails otherwise', async () => {
+  it('toBeSecure rejects blockers and empty runs', async () => {
     const url = await bareServer();
     const insecure = await scan(
       { target: url, checks: ['security-headers'], failOn: 'low' },
@@ -114,7 +113,8 @@ describe('matchers', () => {
       { target: url, checks: ['security-headers'], exclude: ['security-headers'] },
       { logger: silentLogger },
     );
-    expect(pentryMatchers.toBeSecure(ignoredAll).pass).toBe(true);
+    expect(ignoredAll.complete).toBe(false);
+    expect(pentryMatchers.toBeSecure(ignoredAll).pass).toBe(false);
   });
 
   it('toHaveNoFindingsAbove respects the threshold', async () => {
@@ -123,7 +123,6 @@ describe('matchers', () => {
       { target: url, checks: ['security-headers'] },
       { logger: silentLogger },
     );
-    // security-headers emits low/medium findings, nothing critical
     expect(pentryMatchers.toHaveNoFindingsAbove(report, 'critical').pass).toBe(true);
   });
 });

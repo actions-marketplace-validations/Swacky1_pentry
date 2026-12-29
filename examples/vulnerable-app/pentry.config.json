@@ -1,0 +1,114 @@
+{
+  "target": "http://localhost:4000",
+  "routes": [
+    "/",
+    "/search",
+    "/greet",
+    "/profile",
+    "/login",
+    "/go",
+    "/reset",
+    "/card",
+    "/dashboard",
+    "/api/me",
+    "/api/public",
+    "/api/items",
+    "/api/products",
+    "/api/orders",
+    "/api/token",
+    {
+      "path": "/api/feedback",
+      "method": "POST"
+    },
+    {
+      "path": "/api/admin",
+      "protected": true
+    },
+    {
+      "path": "/api/account",
+      "protected": true
+    },
+    "/api/admin/users",
+    {
+      "path": "/api/reports",
+      "protected": true
+    },
+    {
+      "path": "/api/reports",
+      "method": "POST"
+    },
+    {
+      "path": "/api/profile",
+      "method": "PATCH",
+      "allow": ["alice", "bob", "admin"],
+      "body": {
+        "name": "Pentry"
+      }
+    },
+    {
+      "path": "/api/invoices/1",
+      "allow": ["alice", "admin"]
+    },
+    {
+      "path": "/api/auth/login",
+      "method": "POST",
+      "contentType": "json",
+      "params": ["username", "password"]
+    }
+  ],
+  "discover": {
+    "graphql": {
+      "endpoint": "/graphql",
+      "schema": "schema.graphql"
+    },
+    "sitemap": false
+  },
+  "policies": [
+    {
+      "match": "/api/admin/**",
+      "allow": ["admin"]
+    },
+    {
+      "match": "query.users",
+      "protected": true
+    }
+  ],
+  "identities": {
+    "alice": {
+      "headers": {
+        "authorization": "Bearer alice-token"
+      }
+    },
+    "bob": {
+      "login": {
+        "path": "/api/session",
+        "body": {
+          "email": "bob@example.test",
+          "password": "bob-pw"
+        }
+      },
+      "logout": "/api/logout",
+      "check": "/api/account",
+      "changePassword": {
+        "path": "/api/password",
+        "body": {
+          "current": "bob-pw",
+          "next": "bob-pw-2"
+        },
+        "revert": {
+          "current": "bob-pw-2",
+          "next": "bob-pw"
+        }
+      },
+      "passwordReset": {
+        "path": "/api/password/forgot"
+      }
+    },
+    "admin": {
+      "headers": {
+        "authorization": "Bearer admin-token"
+      }
+    }
+  },
+  "failOn": "high"
+}

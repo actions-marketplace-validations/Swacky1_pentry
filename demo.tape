@@ -1,26 +1,36 @@
-# Pentry demo — rendered to docs/demo.gif automatically by
-# .github/workflows/demo.yml using VHS (https://github.com/charmbracelet/vhs).
-# To regenerate locally: `vhs demo.tape` (needs the `pentry` CLI on PATH and the
-# example server running on :4000).
+# Rendered by .github/workflows/demo.yml. Expects the vulnerable app on :4000
+# and the hardened one on :4001.
 
 Output docs/demo.gif
 
 Require pentry
 
 Set Shell bash
-Set FontSize 19
-Set Width 1240
-Set Height 820
+Set FontSize 20
+Set Width 1280
+Set Height 1000
 Set Theme "Dracula"
 Set Padding 24
-Set TypingSpeed 45ms
+Set TypingSpeed 32ms
+
+Hide
+Type "cd examples/vulnerable-app && clear" Enter
+Show
+
+Sleep 600ms
+Type "pentry scan --brief"
+Sleep 400ms
+Enter
+Sleep 6s
 
 Hide
 Type "clear" Enter
 Show
 
-Sleep 700ms
-Type "pentry scan --config examples/basic/pentry.config.json"
-Sleep 500ms
+Type "# same app, issues fixed"
+Sleep 300ms
 Enter
-Sleep 8s
+Type "pentry scan http://localhost:4001 --brief"
+Sleep 400ms
+Enter
+Sleep 4s

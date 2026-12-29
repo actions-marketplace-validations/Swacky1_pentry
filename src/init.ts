@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve as resolvePath } from 'node:path';
+import { basename, resolve as resolvePath } from 'node:path';
+import { findConfigFile } from './config-file.js';
 
 export interface InitResult {
   created: string[];
@@ -10,11 +11,6 @@ export interface InitResult {
 const CONFIG_FILENAME = 'pentry.config.json';
 const TEST_FILENAME = 'pentry.security.test.mjs';
 
-/**
- * Scaffold a starter Pentry setup: a config file and a security test wired to
- * the detected test runner. Never overwrites existing files — already-present
- * files are reported as skipped.
- */
 export function scaffoldInit(
   cwd: string = process.cwd(),
   target = 'http://localhost:3000',
@@ -23,11 +19,15 @@ export function scaffoldInit(
   const created: string[] = [];
   const skipped: string[] = [];
 
-  const configPath = resolvePath(cwd, CONFIG_FILENAME);
-  if (existsSync(configPath)) {
-    skipped.push(CONFIG_FILENAME);
+  const existing = findConfigFile(cwd);
+  if (existing) {
+    skipped.push(basename(existing));
   } else {
-    writeFileSync(configPath, `${JSON.stringify(configTemplate(target), null, 2)}\n`, 'utf8');
+    writeFileSync(
+      resolvePath(cwd, CONFIG_FILENAME),
+      `${JSON.stringify(configTemplate(target), null, 2)}\n`,
+      'utf8',
+    );
     created.push(CONFIG_FILENAME);
   }
 
@@ -35,7 +35,7 @@ export function scaffoldInit(
   if (existsSync(testPath)) {
     skipped.push(TEST_FILENAME);
   } else {
-    writeFileSync(testPath, testTemplate(runner, target), 'utf8');
+    writeFileSync(testPath, testTemplate(runner), 'utf8');
     created.push(TEST_FILENAME);
   }
 
@@ -52,7 +52,7 @@ function detectRunner(cwd: string): InitResult['runner'] {
     if (deps.vitest) return 'vitest';
     if (deps.jest) return 'jest';
   } catch {
-    // no package.json or unreadable — fall back to node:test
+    // No readable package.json.
   }
   return 'node';
 }
@@ -65,23 +65,16 @@ function configTemplate(target: string) {
   };
 }
 
-function testTemplate(runner: InitResult['runner'], target: string): string {
-  if (runner === 'node') {
-    return `import { test } from 'node:test';
-import { scan } from '@red_official/pentry';
+function testTemplate(runner: InitResult['runner']): string {
+  const source = { node: 'node:test', vitest: 'vitest', jest: '@jest/globals' }[runner];
+  return `import { test } from '${source}';
+import { fileURLToPath } from 'node:url';
+import { findConfigFile, loadConfigFile, scan } from '@red_official/pentry';
 
 test('app has no security regressions', async () => {
-  const report = await scan({ target: '${target}', failOn: 'high' });
-  report.assert();
-});
-`;
-  }
-  // vitest and jest share the same globals here.
-  const importLine = runner === 'vitest' ? "import { test } from 'vitest';\n" : '';
-  return `${importLine}import { scan } from '@red_official/pentry';
-
-test('app has no security regressions', async () => {
-  const report = await scan({ target: '${target}', failOn: 'high' });
+  const config = findConfigFile(fileURLToPath(new URL('.', import.meta.url)));
+  if (!config) throw new Error('Missing Pentry configuration next to this test.');
+  const report = await scan(await loadConfigFile(config));
   report.assert();
 });
 `;

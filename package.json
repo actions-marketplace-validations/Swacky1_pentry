@@ -1,7 +1,7 @@
 {
   "name": "@red_official/pentry",
-  "version": "1.1.0",
-  "description": "Security tests for your web app, in your test suite. Like Jest, but it pen-tests. Zero dependencies.",
+  "version": "1.3.0",
+  "description": "Security regression testing for Node.js web apps and APIs. Run tests with Vitest, Jest or GitHub Actions. Zero runtime dependencies.",
   "keywords": [
     "security",
     "pentest",
@@ -12,16 +12,30 @@
     "security-testing",
     "vulnerability",
     "ci",
-    "testing"
+    "testing",
+    "xss",
+    "cors",
+    "sarif",
+    "vitest",
+    "jest",
+    "github-actions",
+    "express",
+    "nodejs",
+    "api-security",
+    "web-security",
+    "security-headers",
+    "openapi",
+    "devsecops",
+    "regression-testing"
   ],
   "license": "MIT",
-  "author": "",
+  "author": "redig-01",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Swacky1/pentry.git"
+    "url": "git+https://github.com/redig-01/pentry.git"
   },
-  "homepage": "https://github.com/Swacky1/pentry#readme",
-  "bugs": "https://github.com/Swacky1/pentry/issues",
+  "homepage": "https://github.com/redig-01/pentry#readme",
+  "bugs": "https://github.com/redig-01/pentry/issues",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -37,13 +51,28 @@
       "import": "./dist/matchers.js",
       "require": "./dist/matchers.cjs"
     },
+    "./vitest": {
+      "types": "./dist/vitest.d.ts",
+      "import": "./dist/vitest.js"
+    },
+    "./jest": {
+      "types": "./dist/jest.d.ts",
+      "import": "./dist/jest.js",
+      "require": "./dist/jest.cjs"
+    },
+    "./cypress": {
+      "types": "./dist/cypress.d.ts",
+      "import": "./dist/cypress.js",
+      "require": "./dist/cypress.cjs"
+    },
     "./package.json": "./package.json"
   },
   "bin": {
-    "pentry": "./dist/cli.js"
+    "pentry": "dist/cli.js"
   },
   "files": [
     "dist",
+    "templates",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"
@@ -58,10 +87,19 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "bench": "npm run build && node bench/run.mjs"
   },
   "engines": {
     "node": ">=18"
+  },
+  "peerDependencies": {
+    "vitest": ">=1"
+  },
+  "peerDependenciesMeta": {
+    "vitest": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

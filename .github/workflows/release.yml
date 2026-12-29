@@ -1,50 +1,56 @@
 name: Release
 
-# Publishes to npm with provenance when a version tag (vX.Y.Z) is pushed.
-# Security model:
-#   - Runs only on tag pushes from this repo (not on PRs / forks).
-#   - Uses a GitHub Environment ("release") so the publish can require manual
-#     approval before the NPM_TOKEN is ever exposed to a job.
-#   - Least-privilege permissions; id-token:write only for npm provenance.
-#   - Verifies the tag matches package.json before publishing.
-
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to retry (e.g. v1.1.1)
+        required: true
+        type: string
   push:
     tags:
-      # Only full semver tags publish. Floating tags like `v1` (used for the
-      # GitHub Action) never trigger a publish.
+      # Floating tags like v1 (for the Action) don't publish.
       - 'v[0-9]+.[0-9]+.[0-9]+'
 
 permissions:
   contents: read
 
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   publish:
     name: Publish to npm
     runs-on: ubuntu-latest
-    # Create this environment in repo Settings → Environments and add required
-    # reviewers to gate every publish behind a human approval.
     environment:
       name: release
       url: https://www.npmjs.com/package/@red_official/pentry
     permissions:
       contents: read
-      id-token: write # required for npm provenance (Sigstore)
+      id-token: write # npm trusted publishing
     steps:
+      - name: Validate release ref
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]]
+          fi
       - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
           cache: npm
 
+      - run: npm install --global npm@11.6.2
       - run: npm ci
 
-      # Guard: the git tag must match the version in package.json.
       - name: Verify tag matches package.json
         run: |
           PKG_VERSION="v$(node -p "require('./package.json').version")"
-          TAG="${GITHUB_REF_NAME}"
+          TAG="${RELEASE_TAG}"
           if [ "$PKG_VERSION" != "$TAG" ]; then
             echo "Tag $TAG does not match package.json ($PKG_VERSION)"; exit 1
           fi
@@ -54,8 +60,7 @@ jobs:
       - run: npm test
       - run: npm run build
 
-      # Skip publishing if this exact version is already on npm — makes re-runs
-      # (e.g. after moving a tag) idempotent instead of failing.
+      # Lets re-runs succeed when the version is already published.
       - name: Check if already published
         id: published
         run: |
@@ -63,14 +68,46 @@ jobs:
           VER=$(node -p "require('./package.json').version")
           if npm view "$NAME@$VER" version >/dev/null 2>&1; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "$NAME@$VER is already on npm — skipping publish."
+            echo "$NAME@$VER is already on npm; skipping publish."
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # Publishes with provenance. Requires an NPM_TOKEN (Automation token)
-      # stored as a secret on the "release" environment or the repository.
       - if: steps.published.outputs.skip == 'false'
-        run: npm publish --provenance --access public
+        run: |
+          # npm 11 drops the leading ./ form of the CLI path in older tags.
+          if [[ "$(node -p "require('./package.json').bin.pentry")" == "./dist/cli.js" ]]; then
+            npm pkg set bin.pentry=dist/cli.js
+          fi
+          npm publish --provenance --access public
+
+  github-release:
+    name: Create GitHub release
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - name: Publish release notes
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$RELEASE_TAG"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag already has a GitHub release."
+            exit 0
+          fi
+          notes="$RUNNER_TEMP/notes.md"
+          awk -v heading="[${tag#v}]" '
+            /^## / { if (found) exit; found = ($2 == heading); next }
+            found { print }
+          ' CHANGELOG.md | sed "s|(\./|(https://github.com/$GITHUB_REPOSITORY/blob/$tag/|g" > "$notes"
+          if grep -q '[^[:space:]]' "$notes"; then
+            gh release create "$tag" --verify-tag --title "$tag" --notes-file "$notes"
+          else
+            gh release create "$tag" --verify-tag --title "$tag" --generate-notes
+          fi

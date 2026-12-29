@@ -1,201 +1,190 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/Swacky1/pentry/main/docs/logo.svg" alt="Pentry" width="88">
+<img src="https://raw.githubusercontent.com/redig-01/pentry/main/docs/pentry-mark.svg" width="88" alt="Pentry">
 
 # Pentry
 
-**Security tests for your web app, right in your test suite.**
+**Security tests for your web app that run with the rest of your tests.**
 
-Like Jest, but it pen-tests. Point it at your running app and it probes for the
-OWASP Top 10 — broken access control, XSS, CORS holes, missing security headers,
-and more — then reports each finding with reproducible evidence and a fix.
+[![CI](https://github.com/redig-01/pentry/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/redig-01/pentry/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@red_official/pentry?color=7952f5)](https://www.npmjs.com/package/@red_official/pentry)
+[![Node.js 18+](https://img.shields.io/badge/node-%3E%3D18-43853d)](./package.json)
+[![Zero runtime dependencies](https://img.shields.io/badge/dependencies-0-7952f5)](./package.json)
+[![MIT license](https://img.shields.io/badge/license-MIT-5376d8)](./LICENSE)
 
-<img src="https://raw.githubusercontent.com/Swacky1/pentry/main/docs/demo.gif" alt="Pentry catching security issues during a test run" width="760">
+[Quick start](#quick-start) · [What it catches](#what-it-catches) · [How it decides](#how-it-decides-what-to-report) · [Checks](./docs/checks.md) · [API](./docs/api.md) · [CI](./docs/ci-integration.md)
 
-[![CI](https://github.com/Swacky1/pentry/actions/workflows/ci.yml/badge.svg)](https://github.com/Swacky1/pentry/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/@red_official/pentry.svg)](https://www.npmjs.com/package/@red_official/pentry)
-[![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
-[![zero dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](./package.json)
+<br>
+
+<a href="./docs/demo.gif"><img src="https://raw.githubusercontent.com/redig-01/pentry/main/docs/demo.gif" width="820" alt="Pentry scans the demo app and lists 25 blocking findings, then scans the fixed version and reports no issues."></a>
 
 </div>
 
----
+<br>
 
-## Why Pentry
-
-Security scanning today is either a heavyweight external tool owned by a separate
-team (ZAP, Burp) or a SaaS you wire into CI. Neither lives where developers work:
-**the test suite.** Pentry does.
-
-- 🧪 **Runs in your tests and CI** — assert that your app has no security
-  regressions the same way you assert it returns `200`.
-- 🎯 **Precision over noise** — every finding ships with the exact request/response
-  that proves it. A scanner you can't trust gets deleted from CI in a week; Pentry
-  is built to cry wolf as little as possible.
-- 🔒 **Safe by default** — only scans `localhost`/private addresses unless you
-  explicitly authorize an external target. You test what you own.
-- 📦 **Zero runtime dependencies** — a security tool shouldn't drag in a supply
-  chain. Pentry has none.
-- 🧩 **Extensible** — built-in checks are just objects; write your own in a few lines.
-- 📤 **Reports anywhere** — pretty console, JSON, **SARIF** (GitHub code scanning),
-  **JUnit** (CI test UIs), **Markdown** (PR comments), and **HTML**.
-
-## How it compares
-
-|               | ZAP / Burp      | StackHawk      | **Pentry**               |
-| ------------- | --------------- | -------------- | ------------------------ |
-| Where it runs | External tool   | SaaS + CI      | **Your test suite & CI** |
-| Cost          | Free / paid     | Paid           | **Free & open source**   |
-| Setup         | Heavy, separate | Account + YAML | **`npm i` + 3 lines**    |
-| Runtime deps  | —               | —              | **Zero**                 |
-| Owned by      | Security team   | Security team  | **Developers**           |
-
-Pentry isn't trying to replace a full DAST suite or a human pentest — it catches
-the common, automatable issues _early_, where developers already work.
-
-## Install
-
-```bash
-npm install --save-dev @red_official/pentry
-```
-
-Requires Node.js 18+.
+Pentry sends real requests to your app, as a local server or in-process, and
+fails the build when something exploitable shows up: an admin route anyone can
+open, a cookie without `HttpOnly`, a CORS policy that trusts any origin, a key
+in your bundle. Every finding comes with the part of the response that proves
+it, a `curl` command to see it yourself, and how to fix it.
 
 ## Quick start
 
-### In a test
+With your app running locally:
+
+```bash
+npx @red_official/pentry scan
+```
+
+No config needed. Pentry finds the app on a common port, then finds its routes
+from your OpenAPI or GraphQL schema, your Next.js `app/` and `pages/`, your
+sitemap, the links on your pages, and the API calls in your scripts.
+
+Or make it a test, so a security regression fails the same way a broken feature
+does:
 
 ```ts
-import { test } from 'vitest'; // or jest, node:test, etc.
+import { expect, test } from 'vitest';
 import { scan } from '@red_official/pentry';
+import '@red_official/pentry/vitest';
+import { app } from '../src/app.js';
 
-test('app has no security regressions', async () => {
-  const report = await scan({ target: 'http://localhost:3000' });
-  report.assert(); // throws (failing the test) if anything ≥ "medium" is found
+test('no security regressions', async () => {
+  const report = await scan(app);
+  expect(report).toPass();
+  expect(report).toHaveNoFindings('access-control');
 });
 ```
 
-### From the CLI
+`toPass()` fails on new findings rated medium or higher, and on runs that didn't
+finish. The failure shows the `curl` command and the fix for your framework. Jest
+gets the same matchers from `@red_official/pentry/jest`, and `report.assert()`
+works anywhere.
 
-```bash
-npx @red_official/pentry scan http://localhost:3000
-```
+## What it catches
 
-```
-Pentry security report — http://localhost:3000
-────────────────────────────────────────────────────────────
-MED   Missing Content-Security-Policy header
-      security-headers · http://localhost:3000/
-      No Content-Security-Policy was set. A CSP is the most effective
-      defense-in-depth control against cross-site scripting…
-      Fix: Set a Content-Security-Policy header. Start strict…
-      GET http://localhost:3000/ → 200
+27 built-in checks, each with a severity and a fix. [Full reference →](./docs/checks.md)
 
-HIGH  Protected route reachable without authentication: /api/admin
-      access-control · http://localhost:3000/api/admin
-      …
-────────────────────────────────────────────────────────────
-1 high · 1 medium
-✗ 2 finding(s) at or above "medium" — failing.
-```
+|                   |                                                                                                                                                                  |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Access**        | Routes reachable without auth, users reaching admin routes, one user reading another's data directly or through a list, write methods left open, mass assignment |
+| **Sessions**      | Session IDs kept across login, sessions that survive logout or a password change, login and reset forms that reveal which accounts exist                         |
+| **Injection**     | Reflected XSS, template injection, SQL errors (including GraphQL arguments), NoSQL `$ne` bypasses, open redirects, Host header poisoning                         |
+| **Browser**       | Missing or weak headers and CSP, unsafe cookies, CORS, CSRF, JSONP, mixed content, missing SRI                                                                   |
+| **Secrets**       | API keys and private keys in pages and scripts, unsigned or forgeable JWTs, public source maps                                                                   |
+| **Configuration** | Version banners, stack traces, exposed `.env`, `.git`, backups and debug pages, TRACE, GraphQL introspection                                                     |
 
-The CLI exits non-zero when findings meet the `--fail-on` threshold, so it gates
-a pipeline out of the box.
+## How it decides what to report
 
-## Testing protected routes
+A security tool that cries wolf gets turned off, so every check follows these
+rules:
 
-Tell Pentry which routes should require auth and how to authenticate, and it will
-verify both that anonymous users are blocked and that your headers don't leak:
+- **A finding needs proof in the response.** A status code isn't enough. A
+  reflected marker has to come back unencoded, `{{1337*1337}}` has to come back
+  as `1787569`, and `/.env` has to actually look like an env file. An app that
+  answers 200 to every path doesn't trigger anything. The report shows you that
+  proof and a `curl` command that reproduces it.
+- **Checks are tested against decoys.** The [demo app](./examples/vulnerable-app)
+  has 57 planted issues next to routes that only look vulnerable. CI requires all 57,
+  nothing on the decoys, and nothing on the hardened build, so a check that
+  starts over-reporting fails the build.
+- **A dead target is a failure, not a pass.** If nothing responds or a check
+  can't finish, the run is marked incomplete and exits 2. A clean result only
+  counts when every check actually ran.
+- **Safe by default.** Pentry only scans localhost and private networks unless
+  you pass `allowExternal`. Probes are harmless payloads, with no blind or
+  time-based injection, no brute forcing, and no payloads sent to DELETE routes.
+  Routes Pentry finds on its own are never sent PUT or DELETE unless a policy
+  names the method, and
+  mass assignment only runs on routes you list.
+- **Only new problems block.** Record a [baseline](./docs/configuration.md#baselines)
+  and existing findings become accepted, so you can adopt Pentry on an old app
+  and fix things at your own pace. To accept one on purpose, give a reason and an
+  end date. After that date it [blocks again](./docs/configuration.md#accepting-a-finding).
+
+## Test authorization, not just authentication
+
+Pass your app straight in (plain Node, Express, Koa, Fastify or Hono), give it
+a few test users, and say who should see what. Pentry signs them in and tries
+every route as every user.
 
 ```ts
 const report = await scan({
-  target: 'http://localhost:3000',
-  routes: [
-    '/',
-    { path: '/api/admin', protected: true },
-    { path: '/api/me', method: 'GET', protected: true },
+  app,
+  identities: {
+    admin: { bearer: process.env.ADMIN_TOKEN! },
+    bob: { login: { path: '/api/session', body: { email: 'bob@test', password: 'pw' } } },
+  },
+  policies: [
+    { match: '/api/admin/**', allow: ['admin'] },
+    { match: '/api/**', protected: true },
   ],
-  auth: { headers: { Authorization: 'Bearer <test-token>' } },
-  failOn: 'high',
 });
 ```
 
-## Route discovery
+If `bob` can open an admin route, read someone else's invoice, see it in a list,
+or make himself an admin with `role: "admin"` in a request body, that's a
+high-severity finding. Policies cover routes Pentry discovers too, and GraphQL
+fields (`query.users`). [Configuration →](./docs/configuration.md#policies)
 
-Don't hand-list routes — derive them from your app or an OpenAPI spec:
+## Use the tests you already have
 
-```ts
-import { scan, discoverExpressRoutes, discoverOpenApiRoutes } from '@red_official/pentry';
+Your browser tests already log in and click through the app, so let them find the
+routes. Record a Playwright or Cypress run, then scan what it touched, still
+signed in:
 
-// From an Express app instance
-await scan({ target: `http://localhost:${port}`, routes: discoverExpressRoutes(app) });
-
-// …or from any OpenAPI / Swagger document (framework-agnostic)
-import spec from './openapi.json' with { type: 'json' };
-await scan({ target: 'http://localhost:3000', routes: discoverOpenApiRoutes(spec) });
+```bash
+npx pentry scan http://localhost:3000 --har pentry-traffic
 ```
 
-`discoverRoutes(input)` auto-detects which adapter to use. More adapters
-(Fastify, Next.js) are on the [roadmap](./docs/internal/roadmap.md).
+Playwright's saved logins work as test users too:
+`identities: { bob: { storageState: 'playwright/.auth/bob.json' } }`.
+[Recording traffic →](./docs/configuration.md#recorded-traffic)
 
-## What it checks
-
-| Check                  | ID                      | What it catches                                                           |
-| ---------------------- | ----------------------- | ------------------------------------------------------------------------- |
-| Security headers       | `security-headers`      | Missing/invalid CSP, HSTS, X-CTO, clickjacking, Referrer/Permissions/COOP |
-| Cookie flags           | `cookies`               | Missing `HttpOnly`/`Secure`/`SameSite`; `__Host-`/`__Secure-` prefixes    |
-| Sensitive caching      | `cache-control`         | JSON / cookie-setting responses that are cacheable                        |
-| Information disclosure | `info-disclosure`       | `Server`/`X-Powered-By` version banners                                   |
-| Subresource Integrity  | `subresource-integrity` | Cross-origin scripts/styles without an integrity hash                     |
-| CORS misconfiguration  | `cors`                  | Arbitrary-origin reflection, credentialed wildcard                        |
-| Transport security     | `transport-security`    | Mixed content; missing HTTP→HTTPS redirect                                |
-| Dangerous HTTP methods | `http-methods`          | `TRACE`/`TRACK` enabled (Cross-Site Tracing)                              |
-| Broken access control  | `access-control`        | `protected` routes reachable without auth                                 |
-| Reflected input (XSS)  | `reflected-input`       | User input reflected unencoded into HTML                                  |
-| Verbose errors         | `error-disclosure`      | Stack traces / framework internals in error responses                     |
-| Exposed resources      | `exposed-resources`     | Directory listing; `.env` / `.git/config` served directly                 |
-| GraphQL introspection  | `graphql-introspection` | GraphQL endpoints exposing their schema                                   |
-
-See [docs/checks.md](./docs/checks.md) for the full reference, including severity
-and remediation for each.
-
-## CI integration
-
-Upload SARIF to get findings in GitHub's Security tab and on PRs:
+## In CI
 
 ```yaml
-- run: npx @red_official/pentry scan http://localhost:3000 --format sarif --output pentry.sarif
-- uses: github/codeql-action/upload-sarif@v3
+- uses: redig-01/pentry@v1
   with:
-    sarif_file: pentry.sarif
+    target: http://localhost:3000
+    fail-on: high
+    changed: origin/main # PRs only scan the routes they changed (needs fetch-depth: 0)
+    comment: true # posts the report on the PR and keeps it updated
 ```
 
-Full guide: [docs/ci-integration.md](./docs/ci-integration.md).
+The report goes in the job summary with new blockers first. Exit codes are `0`
+for a pass, `1` for blocking findings and `2` for an incomplete run. Reports come
+as console, JSON, SARIF (for GitHub code scanning), JUnit, Markdown or HTML.
+There are templates for [GitLab](./templates/gitlab-ci.yml) and
+[any other CI](./templates/ci.sh).
+[CI guide →](./docs/ci-integration.md)
 
-## Documentation
+## Benchmark
 
-- [Getting started](./docs/getting-started.md)
-- [Configuration](./docs/configuration.md)
-- [Checks reference](./docs/checks.md)
-- [CI integration](./docs/ci-integration.md)
-- [Writing custom checks](./docs/writing-checks.md)
-- [API reference](./docs/api.md)
+Measured against the demo app, which runs vulnerable or hardened from the same
+code. [Methodology and limits →](./docs/benchmarks.md)
 
-Contributors: see [docs/internal](./docs/internal) for architecture and design notes.
+| Planted issues found | False positives | Runtime dependencies |
+| :------------------: | :-------------: | :------------------: |
+|     **57 / 57**      |      **0**      |        **0**         |
 
-## Responsible use
+```bash
+npm ci && npm run bench   # reproduce it
+```
 
-Pentry actively sends crafted (non-destructive) requests to a target. Only run it
-against systems **you own or are explicitly authorized to test.** By default it
-refuses any target that isn't loopback/private; the `allowExternal` opt-in exists
-for your own staging/production hosts, not other people's. See [SECURITY.md](./SECURITY.md).
+## What it isn't
 
-## Contributing
+Pentry catches the common, provable mistakes that slip back in between
+releases. It isn't a pentest. It won't find business-logic flaws, blind
+injection, SSRF, or anything that needs a person to understand what your app is
+for. Run it on every commit, and still get a real review before anything
+important ships.
 
-Issues and PRs welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md). New checks are
-the highest-impact contribution; the [check-authoring guide](./docs/internal/check-authoring.md)
-walks through it.
+Only scan systems you own or have permission to test.
 
-## License
+<div align="center">
+<br>
 
-[MIT](./LICENSE)
+[Security policy](./SECURITY.md) · [Contributing](./CONTRIBUTING.md) · [Changelog](./CHANGELOG.md) · [MIT License](./LICENSE)
+
+</div>
